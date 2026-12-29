@@ -6,7 +6,7 @@
   var db = window.supabase.createClient(cfg.url, cfg.publishableKey);
   var $ = function(id){ return document.getElementById(id); };
   var esc = function(v){ return String(v == null ? '' : v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); };
-  var session=null, profile=null, events=[], bikes=[], memberProfiles=[], rsvps=new Set(), attendance=new Set();
+  var session=null, profile=null, events=[], bikes=[], memberProfiles=[], rsvps=new Set(), attendance=new Set(), attendanceCounts=Object.create(null);
   var intercomChannel=null,intercomStream=null,intercomPeerId=null,intercomPeers=Object.create(null),intercomMembers=Object.create(null),intercomPendingSignals=[];
   var backdrop=$('modalBackdrop'), modalContent=$('modalContent'),memberScanStream=null,memberScanActive=false;
   function stopMemberScan(){memberScanActive=false;if(memberScanStream){memberScanStream.getTracks().forEach(function(track){track.stop();});memberScanStream=null;}}
@@ -51,7 +51,8 @@
       db.from('events').select('*').order('event_date',{ascending:true}),
       db.from('bikes').select('id,owner_id,model,note,image_path,featured,created_at').order('created_at',{ascending:false}),
       uid?db.from('event_rsvps').select('event_id').eq('user_id',uid):Promise.resolve({data:[]}),
-      uid?db.from('eb_attendance').select('event_id').eq('user_id',uid):Promise.resolve({data:[]})
+      uid?db.from('eb_attendance').select('event_id').eq('user_id',uid):Promise.resolve({data:[]}),
+      admin()?db.from('eb_attendance').select('user_id'):Promise.resolve({data:[]})
     ]);
     for(var i=0;i<requests.length;i++)if(requests[i]&&requests[i].error)throw requests[i].error;
     if(requests[1].error){
@@ -68,6 +69,8 @@
     }
     rsvps=new Set((requests[2].data||[]).map(function(x){return x.event_id;}));
     attendance=new Set((requests[3].data||[]).map(function(x){return x.event_id;}));
+    attendanceCounts=Object.create(null);
+    (requests[4].data||[]).forEach(function(x){attendanceCounts[x.user_id]=(attendanceCounts[x.user_id]||0)+1;});
     var rows=requests[1].data||[], ids=Array.from(new Set(rows.map(function(x){return x.owner_id;}))), names={};
     if(ids.length){var m=await db.from('profiles').select('id,name').in('id',ids);if(m.error)throw m.error;names=Object.fromEntries(m.data.map(function(x){return [x.id,x.name];}));}
     bikes=rows.map(function(x){return Object.assign({},x,{featured:!!x.featured,owner_id:x.owner_id,owner:names[x.owner_id]||'Crew member',photo:x.image_path?db.storage.from('bike-photos').getPublicUrl(x.image_path).data.publicUrl:''});});
@@ -98,7 +101,7 @@
   }
   function renderAdminUsers(){
     var box=$('adminUsers');if(!admin()){box.innerHTML='<div class="empty-state">Admin access required.</div>';return;}
-    box.innerHTML=memberProfiles.length?memberProfiles.map(function(p){var self=p.id===me().id,status=p.account_status||'active';return '<div class="admin-user-row"><div><strong>'+esc(p.name||'Rider')+'</strong><span class="admin-user-bike">'+esc(p.bike||'No bike listed')+'</span></div><span class="role-chip">'+esc(roleLabel(p.role))+'</span><div class="admin-user-controls"><label class="form-note">Role <select data-role-user="'+esc(p.id)+'" '+(self?'disabled':'')+'><option value="aspirant" '+(p.role==='aspirant'?'selected':'')+'>Aspirant</option><option value="member" '+(p.role==='member'?'selected':'')+'>Member</option><option value="admin" '+(p.role==='admin'?'selected':'')+'>Admin</option></select></label><span class="status-chip status-'+esc(status)+'">'+esc(status==='active'?'Active':status==='disabled'?'Disabled':status==='banned'?'Banned':'Removed')+'</span></div><div class="admin-user-actions">'+(self?'<span class="form-note">Your account</span>':(status==='active'?'<button class="btn btn-small" data-account-action="disable" data-account-user="'+esc(p.id)+'">Disable</button><button class="btn btn-small" data-account-action="ban" data-account-user="'+esc(p.id)+'">Ban</button>':'<button class="btn btn-small btn-red" data-account-action="active" data-account-user="'+esc(p.id)+'">Restore</button>')+'<button class="btn btn-small remove-account" data-account-action="remove" data-account-user="'+esc(p.id)+'" data-account-name="'+esc(p.name||'Rider')+'">Remove</button>')+'</div></div>';}).join(''):'<div class="empty-state">No member accounts found.</div>';
+    box.innerHTML=memberProfiles.length?memberProfiles.map(function(p){var self=p.id===me().id,status=p.account_status||'active';return '<div class="admin-user-row"><div><strong>'+esc(p.name||'Rider')+'</strong><span class="admin-user-bike">'+esc(p.bike||'No bike listed')+'</span><span class="admin-user-bike">'+(attendanceCounts[p.id]||0)+' EB meetups attended</span></div><span class="role-chip">'+esc(roleLabel(p.role))+'</span><div class="admin-user-controls"><label class="form-note">Role <select data-role-user="'+esc(p.id)+'" '+(self?'disabled':'')+'><option value="aspirant" '+(p.role==='aspirant'?'selected':'')+'>Aspirant</option><option value="member" '+(p.role==='member'?'selected':'')+'>Member</option><option value="admin" '+(p.role==='admin'?'selected':'')+'>Admin</option></select></label><span class="status-chip status-'+esc(status)+'">'+esc(status==='active'?'Active':status==='disabled'?'Disabled':status==='banned'?'Banned':'Removed')+'</span></div><div class="admin-user-actions">'+(self?'<span class="form-note">Your account</span>':(status==='active'?'<button class="btn btn-small" data-account-action="disable" data-account-user="'+esc(p.id)+'">Disable</button><button class="btn btn-small" data-account-action="ban" data-account-user="'+esc(p.id)+'">Ban</button>':'<button class="btn btn-small btn-red" data-account-action="active" data-account-user="'+esc(p.id)+'">Restore</button>')+'<button class="btn btn-small remove-account" data-account-action="remove" data-account-user="'+esc(p.id)+'" data-account-name="'+esc(p.name||'Rider')+'">Remove</button>')+'</div></div>';}).join(''):'<div class="empty-state">No member accounts found.</div>';
   }
   function protectRoute(){
     var route=document.body.dataset.page;
