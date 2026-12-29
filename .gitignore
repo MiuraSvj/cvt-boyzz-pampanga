@@ -1,0 +1,8 @@
+# Netlify's upload package is generated from the source files.
+/netlify-deploy/
+/cvt-boyzz-netlify.zip
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
