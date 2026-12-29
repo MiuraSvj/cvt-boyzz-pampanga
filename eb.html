@@ -20,8 +20,13 @@
     .eb-recap{margin-top:58px;padding-top:32px;border-top:1px solid var(--line)}
     .eb-recap-heading{display:flex;align-items:end;justify-content:space-between;gap:24px;margin-bottom:22px}
     .eb-recap-heading .section-title{margin-top:9px}
+    .member-scan-actions{justify-content:flex-start;flex-wrap:wrap}
+    .member-scanner{display:grid;gap:12px}.member-scanner video{width:100%;max-height:58vh;aspect-ratio:3/4;object-fit:cover;background:#050505;border:1px solid var(--line);border-radius:8px}
     @media(max-width:760px){.eb-recap{margin-top:42px;padding-top:26px}.eb-recap-heading{align-items:flex-start;flex-direction:column;gap:10px}}
   </style>
+  <link rel="manifest" href="site.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
 </head>
 <body data-page="eb">
   <div class="topline"></div>
@@ -101,5 +106,6 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-backend.js"></script>
+  <script src="pwa.js"></script>
 </body>
 </html>

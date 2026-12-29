@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "CVT Boyzz Pampanga",
+  "short_name": "CVT Boyzz",
+  "description": "CVT motorcycle riders, EB meetups, and ride attendance in Pampanga.",
+  "start_url": "/index.html",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#09090a",
+  "theme_color": "#09090a",
+  "icons": [
+    { "src": "/assets/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

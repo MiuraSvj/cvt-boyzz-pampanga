@@ -8,8 +8,9 @@
   var esc = function(v){ return String(v == null ? '' : v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); };
   var session=null, profile=null, events=[], bikes=[], memberProfiles=[], rsvps=new Set(), attendance=new Set();
   var intercomChannel=null,intercomStream=null,intercomPeerId=null,intercomPeers=Object.create(null),intercomMembers=Object.create(null),intercomPendingSignals=[];
-  var backdrop=$('modalBackdrop'), modalContent=$('modalContent');
-  function close(){backdrop.classList.remove('open');}
+  var backdrop=$('modalBackdrop'), modalContent=$('modalContent'),memberScanStream=null,memberScanActive=false;
+  function stopMemberScan(){memberScanActive=false;if(memberScanStream){memberScanStream.getTracks().forEach(function(track){track.stop();});memberScanStream=null;}}
+  function close(){stopMemberScan();backdrop.classList.remove('open');}
   function open(html){modalContent.innerHTML=html;backdrop.classList.remove('dialog-animate');backdrop.classList.add('open');void backdrop.offsetWidth;backdrop.classList.add('dialog-animate');}
   function note(msg){var n=$('notice');n.textContent=msg;n.classList.add('show');setTimeout(function(){n.classList.remove('show');},2800);}
   function fail(err,msg){console.error(err);note(err && err.message ? err.message : (msg||'Something went wrong.'));}
@@ -39,6 +40,11 @@
         await db.auth.signOut({scope:'local'});
         location.replace('index.html?account=inactive');
         return;
+      }
+      if($('memberQrImage')&&profile){
+        var ownCode=await db.rpc('get_my_member_qr_token');
+        if(ownCode.error){$('memberQrStatus').textContent='Run the member QR migration in Supabase to create your permanent pass.';}
+        else if(ownCode.data){var qrValue='CVT-MEMBER:'+ownCode.data,qrImage='https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=12&data='+encodeURIComponent(qrValue);$('memberQrImage').src=qrImage;$('memberQrImage').hidden=false;$('memberQrOpen').href=qrImage;$('memberQrOpen').hidden=false;$('memberQrStatus').textContent='Open the image, then save it to your phone or print it before your next EB.';}
       }
     }else profile=null;
     var requests=await Promise.all([
@@ -73,7 +79,7 @@
     var h='<article class="event-card"><div class="event-date">'+typeLabel+esc(date)+'</div><h3>'+esc(e.title)+'</h3><p>'+esc(e.details)+'</p><div class="event-meta"><span>◷ '+esc(e.event_time)+'</span><span>⌖ '+esc(e.place)+'</span></div>';
     h+='<div class="event-actions"><button class="btn rsvp-btn '+(joined?'btn-red':'')+'" data-sbrsvp="'+esc(e.id)+'">'+(joined?'✓ Going':'＋ I’m going')+'</button><span class="rsvp-count">'+(e.rsvp_count||0)+' going'+(isEb?' · '+(e.checkin_count||0)+' arrived':'')+'</span>'+(admin()?'<button class="remove-event" data-sbremove="'+esc(e.id)+'">Remove</button>':'')+'</div>';
     if(isEb&&arrived)h+='<div class="form-note" style="margin-top:8px;color:#7ee0a1">✓ Checked in — have a great tambike!</div>';
-    if(isEb&&admin())h+='<div class="event-actions"><button class="btn btn-small" data-sbqr="'+esc(e.id)+'">▦ Check-in QR</button><button class="btn btn-small" data-sbroster="'+esc(e.id)+'">Attendance list</button></div>';
+    if(isEb&&admin())h+='<div class="event-actions member-scan-actions"><button class="btn btn-small" data-sbqr="'+esc(e.id)+'">▦ Check-in QR</button><button class="btn btn-small" data-sbscanmember="'+esc(e.id)+'">Scan member pass</button><button class="btn btn-small" data-sbroster="'+esc(e.id)+'">Attendance list</button></div>';
     return h+'</article>';
   }
   function recapCard(e){
@@ -87,7 +93,7 @@
     var rides=events.filter(function(e){return e.kind==='ride';}), ebs=events.filter(function(e){return e.kind==='eb';}),today=new Date(),todayKey=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0'),upcomingEbs=ebs.filter(function(e){return e.event_date>=todayKey;}),pastEbs=ebs.filter(function(e){return e.event_date<todayKey;}).sort(function(a,b){return b.event_date.localeCompare(a.event_date);});
     $('eventGrid').innerHTML=rides.length?rides.map(function(e){return card(e,false);}).join(''):'<div class="empty-state">No events posted yet. Check back soon for the next ride.</div>';
     $('ebGrid').innerHTML=upcomingEbs.length?upcomingEbs.map(function(e){return card(e,true);}).join(''):'<div class="empty-state">No upcoming EB meetup. Check the recap below for past meetups.</div>';
-    $('ebRecapGrid').innerHTML=pastEbs.length?pastEbs.map(recapCard).join(''):'<div class="empty-state">No past meetups in the recap yet. Completed EBs will show up here.</div>';
+    if($('ebRecapGrid'))$('ebRecapGrid').innerHTML=pastEbs.length?pastEbs.map(recapCard).join(''):'<div class="empty-state">No past meetups in the recap yet. Completed EBs will show up here.</div>';
     renderBikes();
   }
   function renderAdminUsers(){
@@ -236,6 +242,17 @@
     var e=events.find(function(x){return x.id===id;});
     open('<h2>EB attendance</h2><p class="sub">'+esc(e?e.title:'Meetup')+' · '+r.data.length+' arrived</p><div class="form">'+(r.data.length?r.data.map(function(x){return '<div class="event-meta"><span>'+esc(names[x.user_id]||'Crew member')+'</span><span>'+esc(new Date(x.checked_in_at).toLocaleTimeString('en-PH',{hour:'numeric',minute:'2-digit'}))+'</span></div>';}).join(''):'<p class="form-note">No one has checked in yet.</p>')+'</div>');
   }
+  async function startMemberScan(eventId){
+    if(!admin())return note('Admin access required.');
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||!window.BarcodeDetector)return note('QR scanning needs a recent Android Chrome browser over HTTPS.');
+    var event=events.find(function(e){return e.id===eventId;});if(!event||event.kind!=='eb')return note('Choose an EB meetup first.');
+    open('<h2>Scan member pass</h2><p class="sub">'+esc(event.title)+' · Point the camera at the rider’s permanent QR.</p><div class="member-scanner"><video id="memberScanVideo" playsinline muted></video><p id="memberScanStatus" class="form-note">Starting camera…</p></div>');
+    try{
+      var detector=new BarcodeDetector({formats:['qr_code']}),video=$('memberScanVideo');memberScanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});video.srcObject=memberScanStream;await video.play();memberScanActive=true;$('memberScanStatus').textContent='Ready. Hold the member QR inside the camera frame.';
+      async function scanFrame(){if(!memberScanActive||!backdrop.classList.contains('open'))return;try{var codes=await detector.detect(video);if(codes.length){var match=/^CVT-MEMBER:([0-9a-f-]{36})$/i.exec(codes[0].rawValue||'');if(!match){$('memberScanStatus').textContent='That QR is not a CVT Boyzz member pass. Keep scanning.';}else{memberScanActive=false;$('memberScanStatus').textContent='Saving attendance…';var result=await db.rpc('admin_check_in_member_qr',{p_event_id:eventId,p_member_token:match[1]});if(result.error){$('memberScanStatus').textContent=result.error.message||'Check-in could not be saved.';memberScanActive=true;}else{var row=Array.isArray(result.data)?result.data[0]:result.data;if(!row){$('memberScanStatus').textContent='Member pass was not recognized.';memberScanActive=true;}else{$('memberScanStatus').textContent=(row.already_checked?'Already checked in: ':'Checked in: ')+(row.member_name||'CVT member');await load();setTimeout(close,1200);return;}}}}}catch(err){if(memberScanActive)$('memberScanStatus').textContent='Camera scan error. Check camera permission and try again.';}if(memberScanActive)requestAnimationFrame(scanFrame);}
+      requestAnimationFrame(scanFrame);
+    }catch(err){$('memberScanStatus').textContent='Camera unavailable. Allow camera access and try again.';}
+  }
   async function checkin(){
     var q=new URLSearchParams(location.hash.slice(1)),id=q.get('eb-checkin'),token=q.get('token');
     if(!id||!token)return;
@@ -381,8 +398,8 @@
   $('heroJoin').onclick=function(){me()?profileForm():authForm('register');};$('bottomJoin').onclick=function(){me()?profileForm():authForm('register');};
   $('addEventBtn').onclick=function(){eventForm('ride');};$('addEbBtn').onclick=function(){eventForm('eb');};$('memberTambikeBtn').onclick=function(){eventForm('tambike');};$('uploadBikeBtn').onclick=bikeForm;$('profileAddBike').onclick=bikeForm;
   $('bikeSearch').addEventListener('input',renderBikes);
-  function gridClick(e){var r=e.target.closest('[data-sbrsvp]'),d=e.target.closest('[data-sbremove]'),q=e.target.closest('[data-sbqr]'),a=e.target.closest('[data-sbroster]');if(r)toggleRsvp(r.dataset.sbrsvp);if(d)removeEvent(d.dataset.sbremove);if(q)qrModal(q.dataset.sbqr);if(a)roster(a.dataset.sbroster);}
-  $('eventGrid').addEventListener('click',gridClick);$('ebGrid').addEventListener('click',gridClick);$('year').textContent=new Date().getFullYear();
+  function gridClick(e){var r=e.target.closest('[data-sbrsvp]'),d=e.target.closest('[data-sbremove]'),q=e.target.closest('[data-sbqr]'),a=e.target.closest('[data-sbroster]'),scan=e.target.closest('[data-sbscanmember]');if(r)toggleRsvp(r.dataset.sbrsvp);if(d)removeEvent(d.dataset.sbremove);if(q)qrModal(q.dataset.sbqr);if(a)roster(a.dataset.sbroster);if(scan)startMemberScan(scan.dataset.sbscanmember);}
+  $('eventGrid').addEventListener('click',gridClick);$('ebGrid').addEventListener('click',gridClick);if($('ebRecapGrid'))$('ebRecapGrid').addEventListener('click',gridClick);$('year').textContent=new Date().getFullYear();
   $('adminUsers').addEventListener('change',async function(e){var sel=e.target.closest('[data-role-user]');if(!sel||!admin())return;var r=await db.rpc('admin_set_member_role',{p_user_id:sel.dataset.roleUser,p_role:sel.value});if(r.error){await load();return fail(r.error,'Could not update this member role. Run the account-management migration.');}await load();note('Member role updated.');});
   $('adminUsers').addEventListener('click',async function(e){var btn=e.target.closest('[data-account-action]');if(!btn||!admin())return;var id=btn.dataset.accountUser,action=btn.dataset.accountAction,name=btn.dataset.accountName||'this account';if(action==='remove'){if(!confirm('Permanently remove '+name+'? Their sign-in, profile, bikes, and attendance will be deleted. This cannot be undone.'))return;var removed=await db.functions.invoke('admin-delete-member',{body:{user_id:id}});if(removed.error)return fail(removed.error,'Account removal needs the admin-delete-member Supabase Edge Function deployed.');await load();note('Account permanently removed.');return;}var labels={disable:'Disable this account? The rider will be signed out and blocked until an admin restores access.',ban:'Ban this rider? They will be signed out and blocked until an admin restores access.',active:'Restore this rider’s access?'};if(!confirm(labels[action]||'Apply account change?'))return;var r=await db.rpc('admin_set_member_status',{p_user_id:id,p_status:action});if(r.error){await load();return fail(r.error,'Could not update this account. Run the account-management migration.');}await load();note(action==='active'?'Account access restored.':action==='ban'?'Account banned.':'Account disabled.');});
   document.addEventListener('click',function(e){var toggle=e.target.closest('[data-feature-bike]'),remove=e.target.closest('[data-remove-bike]');if(toggle)toggleFeaturedBike(toggle.dataset.featureBike);if(remove)removeBike(remove.dataset.removeBike);});
