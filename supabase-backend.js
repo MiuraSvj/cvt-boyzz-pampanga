@@ -76,13 +76,18 @@
     if(isEb&&admin())h+='<div class="event-actions"><button class="btn btn-small" data-sbqr="'+esc(e.id)+'">▦ Check-in QR</button><button class="btn btn-small" data-sbroster="'+esc(e.id)+'">Attendance list</button></div>';
     return h+'</article>';
   }
+  function recapCard(e){
+    var date=new Date(e.event_date+'T12:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'});
+    return '<article class="event-card"><div class="event-date">'+(e.meetup_type==='tambike'?'TAMBIKE · ':'EB · ')+esc(date)+'</div><h3>'+esc(e.title)+'</h3><p>'+esc(e.details||'Eyeball meetup / tambike. Come say hi to the crew.')+'</p><div class="event-meta"><span>◷ '+esc(e.event_time)+'</span><span>⌖ '+esc(e.place)+'</span></div><div class="event-actions"><span class="rsvp-count">'+(e.rsvp_count||0)+' joined · '+(e.checkin_count||0)+' checked in</span>'+(admin()?'<button class="btn btn-small" data-sbroster="'+esc(e.id)+'">Attendance list</button>':'')+'</div></article>';
+  }
   function render(){
     controls();
     if(profile){$('profileName').textContent=profile.name||'Rider';$('profileBike').textContent=profile.bike||'No bike listed yet';$('profileBio').textContent=profile.bio||'';$('profileRole').textContent=roleLabel(profile.role);}
     renderAdminUsers();
-    var rides=events.filter(function(e){return e.kind==='ride';}), ebs=events.filter(function(e){return e.kind==='eb';});
+    var rides=events.filter(function(e){return e.kind==='ride';}), ebs=events.filter(function(e){return e.kind==='eb';}),today=new Date(),todayKey=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0'),upcomingEbs=ebs.filter(function(e){return e.event_date>=todayKey;}),pastEbs=ebs.filter(function(e){return e.event_date<todayKey;}).sort(function(a,b){return b.event_date.localeCompare(a.event_date);});
     $('eventGrid').innerHTML=rides.length?rides.map(function(e){return card(e,false);}).join(''):'<div class="empty-state">No events posted yet. Check back soon for the next ride.</div>';
-    $('ebGrid').innerHTML=ebs.length?ebs.map(function(e){return card(e,true);}).join(''):'<div class="empty-state">No EB meetup scheduled yet. Check back for the next eyeball / tambike.</div>';
+    $('ebGrid').innerHTML=upcomingEbs.length?upcomingEbs.map(function(e){return card(e,true);}).join(''):'<div class="empty-state">No upcoming EB meetup. Check the recap below for past meetups.</div>';
+    $('ebRecapGrid').innerHTML=pastEbs.length?pastEbs.map(recapCard).join(''):'<div class="empty-state">No past meetups in the recap yet. Completed EBs will show up here.</div>';
     renderBikes();
   }
   function renderAdminUsers(){
